@@ -163,7 +163,7 @@ function base_updateQuoteStatus(id,status){let q=db.quotes.find(x=>x.id===id);if
 
 const round=n=>Math.round((+n+1e-9)*100)/100, today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10), fmt=d=>d?String(d).split('-').reverse().join('/'):'—', uid=()=>crypto.randomUUID(), find=(a,id)=>db[a].find(x=>x.id===id), balanceRow=q=>db.finance.find(f=>f.linkedQuoteId===q.id&&!f.receiptId&&f.type==='Entrada'), closed='Aprovado / Fechado', pending='Em aberto'
 function nextNo(k,a){let n=(db[a]||[]).reduce((m,x)=>Math.max(m,Number(String(x.number).match(/-(\d+)$/)?.[1])||0),db.sequence?.[k]||0);return k+'-'+String(n+1).padStart(4,'0')}
-function go(page){closeFinder();if(!can(page))return;if(page==='quotes'&&quoteDraft&&!$('quoteEditor').classList.contains('hide'))renderQuoteRooms();base_go(page);document.querySelector('.nav.active')?.scrollIntoView({block:'nearest',inline:'nearest'});window.scrollTo(0,0)}
+function go(page){closeFinder();if(!can(page))return;if(page==='quotes'&&quoteDraft&&!$('quoteEditor').classList.contains('hide'))renderQuoteRooms();base_go(page);if(page==='studio')window.galStudioOpen?.();document.querySelector('.nav.active')?.scrollIntoView({block:'nearest',inline:'nearest'});window.scrollTo(0,0)}
 function readDraft(){readTerm();for(let k of Object.keys(extraFields))quoteDraft[k]=String($(k).value).trim();for(let k of ['Client','Phone','Address','Validity','Notes','Payment','PaymentCustom','PaymentTerms'])quoteDraft[k==='Payment'?'paymentMethod':k[0].toLowerCase()+k.slice(1)]=$('qe'+k).value.trim();updateQuoteTotals()}
 function validDraft(){if(quoteDraft.days&&!quoteDraft.delivery)return alert('Informe a data de referência ou a entrega manual.');let t=quoteTotalsData();if(quoteDraft.discount>round(t.subtotal*(master()?100:me.limit||0)/100))return alert("Desconto acima do limite autorizado.");if(!quoteDraft.client||!quoteDraft.rooms.length||quoteDraft.rooms.some(r=>!r.name.trim()||!r.items.length||r.items.some(i=>!i.material||!(dimensions(i)&&calcQuoteItem(i).total>0)))||t.total<=0||$('quoteEditor').querySelector(':invalid')){alert('Revise cliente, ambientes, medidas, quantidades, preços e desconto. O total deve ser positivo.');return false}return true}
 $('qeClient').onchange=()=>{let c=db.clients.find(c=>c.name===$('qeClient').value);if(c){$('qePhone').value=c.phone||'';$('qeAddress').value=c.address||''}}
@@ -521,7 +521,147 @@ add(document.body,'<div id="finder" role="listbox" hidden></div>')
 window.addEventListener('resize',closeFinder);window.addEventListener('scroll',e=>{if(finder&&e.target!==$('finder'))closeFinder()},true)
 add($('quoteRooms').parentNode,`<div class="termRow"><label>Contar após<select id="basis" onchange="calcTerm()"><option>Aprovação</option><option>Medição</option></select></label><label>Data de referência<input type="date" id="refDate" oninput="calcTerm()"></label><label>Dias úteis<input id="days" type="number" min="1" max="3650" step="1" oninput="calcTerm()"></label><label><input id="manual" type="checkbox" onchange="calcTerm()"> Entrega manual</label><button id="holidayBtn" class="light" onclick="holidayBox()">Feriados</button><small>Contagem a partir do próximo dia útil, sem fins de semana e feriados cadastrados. Na aprovação, a previsão é recalculada.</small></div>`,'beforebegin')
 if($('delivery').closest){let box=$('days').closest('.termRow');$('manual').parentNode.before($('delivery').closest('label'));box.append($('execution').closest('label'))}
-page('studio','3D');if(document.querySelector('[data-page="studio"]'))document.querySelector('[data-page="studio"]').textContent='⬡  3D';add($('studio'),'<div class="card building"><div class="cube"></div><h2>Em construção</h2></div>')
+page('studio','3D');if(document.querySelector('[data-page="studio"]'))document.querySelector('[data-page="studio"]').textContent='⬡  3D'
 }
 setup22()
+;(()=>{
+const s=$('studio')
+s.innerHTML=`<style>
+#studio .vbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#studio .vbar h1,#studio .vbar h3{margin:0 auto 0 0}
+#studio .vsub{font-size:13px;line-height:1.6;color:var(--muted)}
+#studio .vbox{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr);gap:14px;margin:14px 0}
+#studio .card{margin:0;min-width:0;padding:16px}
+#studio summary{cursor:pointer;font-weight:600}
+#studio .vscene{border-radius:14px;background:radial-gradient(ellipse at top,#354546,#162023);color:white;position:relative;overflow:hidden}
+#vsvg{width:100%;display:block;height:320px;touch-action:none;cursor:grab}
+#vsvg polygon{cursor:pointer}
+#studio .vscene .vbar{padding:12px 16px;font-size:12px}
+#studio .vscene button{background:#ffffff19;color:white;padding:7px 12px}
+#studio .vgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#studio input,#studio select{min-width:0;width:100%;padding:8px}
+#studio input[type=checkbox]{width:17px;height:17px;accent-color:#16845b}
+#studio .vrow{display:grid;align-items:center;grid-template-columns:26px 1.3fr 1fr 1fr;gap:8px;border-top:1px solid var(--line);padding:10px;font-size:13px;cursor:pointer}
+#studio .vrow.active{box-shadow:inset 3px 0 #dfae52;background:#dba44118}
+#studio .vrow b{overflow-wrap:anywhere}
+#studio .vrow span:last-child{text-align:right}
+#studio .vrow small{display:block;margin-top:4px}
+#studio button:disabled{opacity:.5;cursor:default}
+#studio [hidden]{display:none!important}
+@media(max-width:940px){#studio .vbox{grid-template-columns:1fr}#vsvg{height:240px}#studio .vrow{grid-template-columns:24px 1fr 1fr}#studio .vrow span:last-child{grid-column:3}}
+</style>
+<div class="vbar"><h1>GAL Vision <small style="font-size:13px">3D • Teste</small></h1><button class="light" id="vdemo">Testar cozinha</button><button class="gold" id="vload">Importar peças</button><input hidden type="file" accept=".json" id="vfile"></div>
+<p class="vsub">Confira as peças do SketchUp e calcule o orçamento com a tabela da GAL. Os dados do projeto ficam neste navegador durante a sessão.</p>
+<details class="card" id="vhelp"><summary>Como trazer um projeto .skp</summary><ol class="vsub"><li>Baixe a extensão de teste <a download="GAL_Vision.rbz" href="data:application/octet-stream;base64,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">GAL_Vision.rbz</a> e instale pelo Gerenciador de extensões do SketchUp para computador. A extensão é experimental e sem assinatura.</li><li>Abra o .skp, saia da edição e selecione os grupos ou componentes das pedras. Use uma peça retangular por grupo, com eixos alinhados à peça. Grupos internos também são lidos.</li><li>Em Extensões, escolha GAL Vision - Exportar peças. Salve o .json e use “Importar peças” aqui. O navegador não abre o .skp diretamente.</li></ol>Confira grupos mistos, peças em L e recortes. A prévia representa cada peça por uma caixa e cobra o retângulo bruto.</details>
+<p id="vnotice" role="status"></p>
+<div id="vwork" hidden>
+<div class="vbox">
+<div class="vscene"><div class="vbar"><h3 id="vname"></h3><button id="vreset">Centralizar</button></div><svg id="vsvg" viewBox="-300 -155 600 310" aria-label="Vista das caixas das peças"></svg><div class="vbar">Arraste para girar • Toque para selecionar<br>Ouro · seleção &nbsp; Verde · conferida &nbsp; Laranja · revisar &nbsp; Cinza · fora</div></div>
+<div class="card" id="vedit"></div>
+</div>
+<div class="card"><div class="vbar"><h3>Peças do ambiente</h3><label>Ambiente<input id="vroom" value="Cozinha" maxlength="80"></label><label style="max-width:100%">Material para todas<select id="vmat"></select></label></div>
+<p id="vinfo" class="vsub"></p><div id="vlist"></div>
+<p class="vsub">Sugestões por nome e geometria. Área bruta sem descontar furos. Informe serviços por peça. Instalação, frete e descontos ficam para o editor.</p>
+<div class="vbar"><h3 id="vsum"></h3><button id="vsend" class="gold">Criar rascunho</button></div><p id="vwhy" class="vsub"></p></div></div>`
+let parts=[],idx=0,yaw=-.48,pitch=.55,demo=false,drag=null,rate
+const types=['Bancada','Rodabanca','Saia','Ilha','Soleira','Peitoril','Lateral','Nicho','Outra peça']
+const sample=[['Tampo',0,0,.88,3,.6,.02,1],['Fundo',0,.58,.9,3,.02,.1,0],['Frente',0,0,.83,3,.02,.05,0],['Ilha',.5,-1.6,.88,2,.9,.02,0]].map(([name,x,y,z,l,w,t,holes])=>({name,origin:[x,y,z],axes:[[l,0,0],[0,w,0],[0,0,t]],holes}))
+const length=v=>Math.hypot(...v), vec=v=>Array.isArray(v)&&v.length===3&&v.every(n=>Number.isFinite(n)&&Math.abs(n)<10000)
+function parse(p,i){
+if(!vec(p?.origin)||!Array.isArray(p.axes)||p.axes.length!==3||!p.axes.every(vec))throw Error('Geometria inválida na peça '+(i+1))
+let axes=p.axes.slice().sort((a,b)=>length(b)-length(a)),[l,w,t]=axes.map(length),name=String(p.name||'Grupo '+(i+1)).slice(0,120),key=norm(name),holes=Number.isInteger(p.holes)&&p.holes>=0&&p.holes<=999?p.holes:0
+if(w<.001||l>100)throw Error('Medidas fora da faixa na peça '+(i+1))
+let flat=t>0&&Math.abs(axes[2][2])/t>.97,z=p.origin[2]+axes.reduce((a,v)=>a+v[2]/2,0)
+let type=types.find(x=>key.includes(norm(x)))||(key.includes('rodapia')?'Rodabanca':flat?(z<.08&&w<.3?'Soleira':w>=.35?'Bancada':'Outra peça'):w<=.3&&z>.9?'Rodabanca':w<=.25&&z>.55?'Saia':'Outra peça')
+return {origin:p.origin,axes,name,source:String(p.material||'').slice(0,100),type,length:+l.toFixed(3),width:+w.toFixed(3),t,edge:0,cut:holes,qty:1,on:true,ok:false,warning:p.irregular||t<.001||t>.1?'Confira o formato e os eixos. ':''}
+}
+function load(data,title,isDemo){
+if(data.format!=='GAL1'||!Array.isArray(data.parts)||!data.parts.length||data.parts.length>500)throw Error('Use o JSON do GAL Vision com 1 a 500 peças.')
+let next=data.parts.map(parse)
+if(parts.length&&!confirm('Substituir a prévia 3D atual e suas correções?'))return
+parts=next;idx=0;demo=isDemo;$('vroom').value=demo?'Cozinha':'';$('vname').textContent=title.slice(0,55);$('vwork').hidden=false;$('vhelp').open=false;$('vnotice').textContent='';$('vreset').click();prices(true);edit();refresh()
+}
+function prices(reset=false){
+initP()
+let list=quotePrices().filter(x=>x.active!==false&&x.unit==='m²'&&+x.m2>0)
+let m=$('vmat'),old=reset?'':m.value
+m.innerHTML='<option value="">Escolha o material</option>'+list.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.material)+' · '+money(x.m2)+'/m²</option>').join('')
+m.value=list.some(x=>x.id===old)?old:''
+rate=list.find(x=>x.id===m.value)
+if(!rate&&demo)rate={material:'Simulação',unit:'m²',m2:500,edge:0,cut:120}
+$('vinfo').textContent=rate?.id?'Acabamento por metro '+money(rate.edge)+' • Recorte por unidade '+money(rate.cut):demo?'Simulação com R$ 500/m² e R$ 120 por recorte. Selecione um material cadastrado para criar o rascunho.':list.length?'Escolha um material da tabela.':'Cadastre um material ativo em m² com preço positivo na Tabela de preços.'
+}
+function item(p){return {...newQuoteItem(),description:p.type,material:rate?.material||'',rate:snapshot(rate||{}),length:p.length,width:p.width,edge:p.edge,cut:p.cut,qty:p.qty}}
+function valid(p){return p.length>=.001&&p.width>=.001&&p.length<=100&&p.width<=100&&p.qty>0&&Number.isInteger(p.qty)&&p.qty<=999&&p.edge>=0&&p.edge<=999&&Number.isInteger(p.cut)&&p.cut>=0&&p.cut<=999}
+function reason(){
+let a=parts.filter(p=>p.on)
+if(!a.length)return 'Selecione pelo menos uma peça.'
+if(a.some(p=>!valid(p)))return 'Corrija os campos inválidos.'
+if(!rate?.id)return 'Escolha um material da tabela em m².'
+if(!can('quotes','create'))return 'É necessário acesso para criar orçamentos.'
+if(!$('vroom').value.trim())return 'Informe o ambiente.'
+if(a.some(p=>!p.ok))return 'Confira as medidas e confirme cada peça selecionada.'
+if(a.some(p=>calcQuoteItem(item(p)).total<=0))return 'Revise os valores das peças.'
+return ''
+}
+function refresh(){
+let total=0,area=0,n=0
+$('vlist').innerHTML=parts.map((p,i)=>{
+let c=valid(p)?calcQuoteItem(item(p)):null
+if(p.on&&c){total+=c.total;area+=c.area;n+=p.qty}
+return `<div class="vrow ${idx===i?'active':''}" data-i="${i}"><input type="checkbox" aria-label="Incluir peça ${i+1}" ${p.on?'checked':''}><b>${i+1}. ${esc(p.type)}<small>${!p.on?'Fora do orçamento':!c?'Inválida':p.ok?'Conferida':'Revisar'}</small></b><span>${c?measure(item(p))+' × '+p.qty:'—'}</span><span>${c?dec(c.area)+' m²':'—'}<small>${p.on&&rate&&c?money(c.total):'—'}</small></span></div>`
+}).join('')
+$('vsum').textContent=n+' un. · '+dec(area)+' m²'+(rate?' · '+money(total):'')
+$('vwhy').textContent=reason()||(parts.some(p=>p.on&&(p.cut&&!+rate.cut||p.edge&&!+rate.edge))?'Atenção, há serviços com tarifa zero.':'O orçamento será aberto para revisão.')
+$('vsend').disabled=!!reason();draw()
+}
+function edit(){
+let p=parts[idx]
+$('vedit').innerHTML=`<div class="vbar"><h3>Peça ${idx+1} de ${parts.length}</h3><button id="vnext" class="light">Próxima →</button></div>
+<p class="vsub" style="overflow-wrap:anywhere">${esc(p.name)} · ${esc(p.source||'Sem material indicado')}<br>${p.warning}Espessura do modelo · ${dec(p.t*1000,1)} mm</p>
+<div class="vgrid"><label>Tipo<select data-k="type">${types.map(t=>'<option '+(p.type===t?'selected':'')+'>'+t+'</option>').join('')}</select></label>
+${Object.entries({qty:'Quantidade',length:'Comprimento (m)',width:'Largura (m)',edge:'Acabamento (m)',cut:'Recortes (un.)'}).map(([k,v])=>`<label>${v}<input type="number" required data-k="${k}" step="${['qty','cut'].includes(k)?1:.001}" min="${k==='qty'?1:['length','width'].includes(k)?.001:0}" max="${['length','width'].includes(k)?100:999}" value="${Number.isFinite(p[k])?p[k]:''}"></label>`).join('')}</div>
+<p class="vsub">A vista mantém as medidas originais. As correções valem para o orçamento.</p><button class="gold" id="vok">${p.ok?'Conferida ✓':p.on?'Confirmar e avançar':'Incluir e confirmar'}</button>`
+$('vnext').onclick=()=>select((idx+1)%parts.length)
+$('vok').onclick=()=>{if(!valid(p)||$('vedit').querySelector(':invalid'))return $('vedit').querySelector(':invalid')?.reportValidity();p.ok=p.on=true;let i=parts.findIndex((q,j)=>j>idx&&q.on&&!q.ok);if(i<0)i=parts.findIndex(q=>q.on&&!q.ok);select(i<0?idx:i)}
+}
+function select(i){idx=i;edit();refresh()}
+$('vedit').oninput=e=>{let k=e.target.dataset.k;if(!k)return;let p=parts[idx];p[k]=k==='type'?e.target.value:e.target.valueAsNumber;p.ok=false;$('vok').textContent=p.on?'Confirmar e avançar':'Incluir e confirmar';refresh()}
+$('vlist').onclick=e=>{let r=e.target.closest('[data-i]');if(!r)return;let i=+r.dataset.i;if(e.target.type==='checkbox')parts[i].on=e.target.checked;select(i)}
+$('vmat').onchange=()=>{prices();refresh()};$('vroom').oninput=refresh
+const svg=$('vsvg')
+function draw(){
+let co=Math.cos(yaw),si=Math.sin(yaw),a=Math.cos(pitch),b=Math.sin(pitch),faces=[],xs=[],ys=[]
+parts.forEach((p,i)=>{
+let pts=Array.from({length:8},(_,j)=>{
+let [x,y,z]=p.origin.map((v,k)=>p.axes.reduce((r,d,h)=>r+((j>>h)&1?d[k]:0),v)),u=x*co-y*si,v=x*si+y*co,w=-v*b-z*a
+xs.push(u);ys.push(w);return [u,w,z*b-v*a]})
+let color=idx===i?'#efbf6b':!p.on?'#849298':p.ok?'#5ec9ac':'#dc8955'
+;[[0,1,3,2],[4,5,7,6],[0,1,5,4],[2,3,7,6],[0,2,6,4],[1,3,7,5]].forEach((ids,k)=>{
+let points=ids.map(h=>pts[h]);faces.push({points,i,color,k,z:points.reduce((r,d)=>r+d[2],0)})})
+})
+let x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y,r=Math.min(550/w,270/h)
+svg.innerHTML=faces.sort((p,q)=>p.z-q.z).map(f=>`<polygon data-i="${f.i}" stroke="${idx===f.i?'#ffedbf':'#18292c'}" stroke-width=".9" fill="${f.color}" style="filter:brightness(${[1,.74,.55][f.k>>1]})" points="${f.points.map(([u,v])=>[(u-x-w/2)*r,(v-y-h/2)*r].join(',')).join(' ')}"/>`).join('')
+}
+svg.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,pitch,e.target.dataset.i];svg.setPointerCapture(e.pointerId)}
+svg.onpointermove=e=>{if(!drag)return;let dx=e.clientX-drag[0],dy=e.clientY-drag[1];if(Math.abs(dx)+Math.abs(dy)>4){drag[4]=undefined;yaw=drag[2]+dx*.01;pitch=Math.max(-1.56,Math.min(1.56,drag[3]+dy*.01));draw()}}
+svg.onpointerup=()=>{if(drag?.[4]!=null)select(+drag[4]);drag=null};svg.onpointercancel=()=>drag=null
+$('vreset').onclick=()=>{yaw=-.48;pitch=.55;draw()}
+$('vdemo').onclick=()=>load({format:'GAL1',parts:sample},'Cozinha • exemplo',true)
+$('vload').onclick=()=>$('vfile').click()
+$('vfile').onchange=async e=>{let f=e.target.files[0];e.target.value='';if(!f)return;try{
+if(!/\.json$/i.test(f.name)||f.size>2000000)throw Error('Exporte um JSON de até 2 MB pela extensão GAL Vision.')
+load(JSON.parse(await f.text()),f.name,false)
+}catch(err){$('vnotice').textContent=err instanceof SyntaxError?'Arquivo JSON inválido.':err.message;$('vhelp').open=true}}
+$('vsend').onclick=()=>{
+if(reason())return
+let a=parts.filter(p=>p.on)
+if(localStorage.getItem(draftKey())||!$('quoteEditor').classList.contains('hide'))return alert('Já existe um rascunho. Salve ou descarte em Orçamentos antes de transferir estas peças.')
+if(a.some(p=>p.cut&&!+rate.cut||p.edge&&!+rate.edge)&&!confirm('Há serviços com tarifa zero. Continuar mesmo assim?'))return
+if(startQuote()===false)return
+quoteDraft.rooms=[{name:$('vroom').value.trim(),items:a.map(item)}];renderQuoteRooms();stash()
+}
+window.galStudioOpen=()=>{if(!can('quotes')){$('vnotice').textContent='É necessário acesso aos orçamentos.';$('vwork').hidden=true;$('vdemo').disabled=$('vload').disabled=true;return}
+if(parts.length){prices();refresh()}else $('vhelp').open=true}
+})()
 </script></body></html>
